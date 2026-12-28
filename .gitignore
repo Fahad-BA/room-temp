@@ -1,0 +1,13 @@
+# secrets — never commit
+.tuya/
+secret
+*.env
+telegram.env
+
+# runtime state of the thermo guard
+state.json
+log.txt
+
+# python
+__pycache__/
+*.pyc
