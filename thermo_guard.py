@@ -17,6 +17,12 @@ every 15-30 minutes. Every run appends one line to log.txt.
 
 Optional Telegram notification on every ON/OFF:
   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
+
+Watchdog: if a run fails (sensor unreachable, Tuya error, dead battery),
+one Telegram alert is sent and the failure is latched in state.json —
+no repeat alerts every cycle. The first successful run afterwards sends
+one recovery alert. The sensor battery is checked every run; below
+THERMO_BATTERY_ALERT percent (default 20) one alert per day is sent.
 """
 import json, os, subprocess, sys, urllib.request, urllib.parse, datetime
 
@@ -68,14 +74,24 @@ def notify(text):
     except Exception as e:
         log(f'notify failed: {e}')
 
-def main():
-    state = load_state()
+def run(state):
+    if os.environ.get('THERMO_TEST_FAIL'):
+        raise RuntimeError('simulated failure (THERMO_TEST_FAIL)')
     test = os.environ.get('THERMO_TEST_TEMP')
+    s = status(SENSOR)
     if test:
         temp = float(test)
     else:
         # wsdcg sensors report temperature in tenths of a degree
-        temp = status(SENSOR)['va_temperature'] / 10.0
+        temp = s['va_temperature'] / 10.0
+    tb = os.environ.get('THERMO_TEST_BATTERY')
+    battery = int(tb) if tb else int(s.get('battery_percentage', 100))
+    low = int(os.environ.get('THERMO_BATTERY_ALERT', '20'))
+    today = datetime.date.today().isoformat()
+    if battery < low and state.get('battery_alert_date') != today:
+        notify(f'\U0001F50B Room Temp: sensor battery low: {battery}% — replace it soon')
+        state['battery_alert_date'] = today
+        log(f'battery alert sent ({battery}%)')
     power = str(status(AC)['power'])
     action = 'none'
     if temp >= ON_AT and power == '0':
@@ -94,6 +110,29 @@ def main():
         state['auto_on'] = False
     save_state(state)
     log(f'temp={temp:.1f} power={power} auto_on={state["auto_on"]} action={action}')
+
+
+def fail(state, e):
+    if not state.get('alerted'):
+        state['alerted'] = True
+        notify(f'⚠️ Room Temp: thermo guard failed: {e} — AC is unmanaged until this is fixed')
+        log(f'failure alert sent: {e}')
+    else:
+        log(f'failure (already alerted): {e}')
+
+def main():
+    state = load_state()
+    try:
+        run(state)
+    except Exception as e:
+        fail(state, e)
+        save_state(state)
+        sys.exit(1)
+    if state.get('alerted'):
+        state['alerted'] = False
+        notify('✅ Room Temp: thermo guard recovered')
+        log('recovery alert sent')
+    save_state(state)
 
 if __name__ == '__main__':
     main()
