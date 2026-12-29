@@ -62,27 +62,72 @@ def call(path, method="GET", body="", token=""):
     data = body.encode() if body else None
     req = urllib.request.Request(BASE + path, data=data, method=method,
                                  headers={**_sign(path, method, body, token), "Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        return json.loads(r.read())
+    last = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                return json.loads(r.read())
+        except Exception as e:
+            last = e
+            if attempt < 2:
+                time.sleep(1.5 * (attempt + 1))
+    raise last
 
-def get_token():
+
+TOKEN_CACHE = os.path.expanduser("~/.tuya/token.json")
+
+def get_token(force=False):
+    if not force:
+        try:
+            c = json.load(open(TOKEN_CACHE))
+            if c["expire_at"] - time.time() > 300:
+                return c["access_token"]
+        except Exception:
+            pass
     r = call("/v1.0/token?grant_type=1")
     assert r.get("success"), r
-    return r["result"]["access_token"]
+    res = r["result"]
+    try:
+        tmp = TOKEN_CACHE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"access_token": res["access_token"], "expire_at": time.time() + res.get("expire_time", 7200)}, f)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, TOKEN_CACHE)
+    except Exception:
+        pass
+    return res["access_token"]
+
+def api(path, method="GET", body="", tok=None):
+    last = None
+    for attempt in range(3):
+        if tok is None or attempt == 2:
+            tok = get_token(force=(attempt == 2))
+        try:
+            r = call(path, method=method, body=body, token=tok)
+        except Exception as e:
+            last = e
+            time.sleep(2 * (attempt + 1))
+            continue
+        if r.get("success"):
+            return r
+        last = r
+        time.sleep(2 * (attempt + 1))
+    raise RuntimeError(f"tuya api failed after retries: {last}")
+
 
 def send(tok, alias, code, value):
     body = json.dumps({"commands": [{"code": code, "value": value}]})
-    return call(f"/v1.0/devices/{DEVICES[alias]}/commands", method="POST", body=body, token=tok)
+    return api(f"/v1.0/devices/{DEVICES[alias]}/commands", method="POST", body=body, tok=tok)
 
 if __name__ == "__main__":
     tok = get_token()
     cmd = sys.argv[1]
     if cmd == "devices":
-        r = call(f"/v1.0/users/{UID}/devices", token=tok)
+        r = api(f"/v1.0/users/{UID}/devices", tok=tok)
         for d in r["result"]:
             print(d["id"], "|", d["name"], "|", d["category"], "| online:", d["online"])
     elif cmd == "status":
-        r = call(f"/v1.0/devices/{DEVICES[sys.argv[2]]}/status", token=tok)
+        r = api(f"/v1.0/devices/{DEVICES[sys.argv[2]]}/status", tok=tok)
         print(json.dumps(r["result"], ensure_ascii=False))
     elif cmd in ("on", "off"):
         print(json.dumps(send(tok, sys.argv[2], "switch", cmd == "on")))
