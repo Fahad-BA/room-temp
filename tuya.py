@@ -126,6 +126,11 @@ if __name__ == "__main__":
         r = api(f"/v1.0/users/{UID}/devices", tok=tok)
         for d in r["result"]:
             print(d["id"], "|", d["name"], "|", d["category"], "| online:", d["online"])
+    elif cmd == "ac":
+        parent = {"ac_hall": "ir_hall", "ac_room": "ir_room"}[sys.argv[2]]
+        body = json.dumps({"code": sys.argv[3], "value": int(sys.argv[4])})
+        r = api(f"/v2.0/infrareds/{DEVICES[parent]}/air-conditioners/{DEVICES[sys.argv[2]]}/command", method="POST", body=body, tok=tok)
+        print(json.dumps(r))
     elif cmd == "status":
         r = api(f"/v1.0/devices/{DEVICES[sys.argv[2]]}/status", tok=tok)
         print(json.dumps(r["result"], ensure_ascii=False))
