@@ -29,7 +29,7 @@ def save(data):
 
 def ac_power(room):
     out = subprocess.run(
-        ["python3", "/home/fahad/tuya.py", "status", "ac_" + room],
+        ["python3", "/home/fahad/thermo-guard/tuya.py", "status", "ac_" + room],
         capture_output=True, text=True, timeout=60,
     ).stdout
     for item in json.loads(out):
@@ -49,7 +49,7 @@ def main():
         try:
             if ac_power(room):
                 subprocess.run(
-                    ["python3", "/home/fahad/tuya.py", "ac", "ac_" + room, "power", "0"],
+                    ["python3", "/home/fahad/thermo-guard/tuya.py", "ac", "ac_" + room, "power", "0"],
                     capture_output=True, text=True, timeout=60,
                 )
                 notify_fahad(
